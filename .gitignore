@@ -1,0 +1,11 @@
+# Audit output — contains your skill names, matched terms, and usage counts.
+# Local only; never commit.
+audit.json
+audit.md
+suggested.json
+.agents/
+experience/
+
+node_modules/
+.DS_Store
+*.log

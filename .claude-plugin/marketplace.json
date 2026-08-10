@@ -1,0 +1,21 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agent-experience",
+  "owner": {
+    "name": "JesseVent"
+  },
+  "plugins": [
+    {
+      "name": "agent-experience",
+      "source": "./plugins/agent-experience",
+      "description": "Audit your installed Agent Skills against what your sessions actually did — find skills that never fire, descriptions that never match real work, and duplicate installs across roots.",
+      "version": "0.1.0",
+      "author": {
+        "name": "JesseVent"
+      },
+      "keywords": ["skills", "audit", "inventory", "discovery", "maintenance"],
+      "license": "MIT",
+      "skills": ["./skills/skill-audit"]
+    }
+  ]
+}
