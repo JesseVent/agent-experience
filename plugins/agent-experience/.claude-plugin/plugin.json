@@ -1,13 +1,19 @@
 {
   "name": "agent-experience",
   "version": "0.1.0",
-  "description": "Audit your installed Agent Skills against what your sessions actually did — find skills that never fire, descriptions that never match real work, and duplicate installs across roots.",
+  "description": "Serve your Agent Skills through MCP with progressive disclosure — discovery, activation, and bundled resources on demand — instead of loading the whole catalogue into every prompt. Includes an inventory audit and provenance/update tools.",
   "author": {
     "name": "JesseVent"
   },
   "homepage": "https://github.com/JesseVent/agent-experience",
   "repository": "https://github.com/JesseVent/agent-experience",
   "license": "MIT",
-  "keywords": ["skills", "audit", "inventory", "discovery", "maintenance"],
+  "keywords": [
+    "skills",
+    "audit",
+    "inventory",
+    "discovery",
+    "maintenance"
+  ],
   "hooks": "./hooks/hooks.json"
 }

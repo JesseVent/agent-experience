@@ -8103,6 +8103,7 @@ function buildAuditReport(index, scan) {
       toolCalls: scan.toolCalls,
       prompts: scan.prompts
     },
+    contextCost: computeContextCost(skills, used.length),
     inventory: {
       total: skills.length,
       used: used.length,
@@ -8119,6 +8120,27 @@ function buildAuditReport(index, scan) {
     generatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
 }
+function estimateTokens(chars) {
+  return Math.round(chars / 4);
+}
+function computeContextCost(skills, usedCount) {
+  let listingChars = 0;
+  let bodyChars = 0;
+  let largest = 0;
+  for (const skill of skills) {
+    listingChars += skill.name.length + skill.description.length;
+    bodyChars += skill.sizeBytes;
+    if (skill.sizeBytes > largest) largest = skill.sizeBytes;
+  }
+  const listingTokens = estimateTokens(listingChars);
+  return {
+    listingTokens,
+    fullInventoryTokens: estimateTokens(bodyChars),
+    meanSkillTokens: skills.length === 0 ? 0 : estimateTokens(bodyChars / skills.length),
+    largestSkillTokens: estimateTokens(largest),
+    tokensPerUsedSkill: usedCount === 0 ? null : Math.round(listingTokens / usedCount)
+  };
+}
 function renderAuditMd(report) {
   const pct = (n) => `${(n * 100).toFixed(2)}%`;
   const lines = [
@@ -8132,6 +8154,17 @@ function renderAuditMd(report) {
     `- **${report.inventory.used}** ever invoked; **${report.inventory.unused}** never`,
     `- **${report.inventory.totalInvocations}** invocations total (${pct(report.inventory.invocationRate)} of all tool calls)`,
     `- **${report.inventory.discretionaryInvocations}** of those were discretionary (the rest are mandated by tool instructions)`,
+    "",
+    "## Context cost",
+    "",
+    `A flat listing spends every skill's name + description on every request, used or not.`,
+    "",
+    `- Listing the whole inventory: **~${report.contextCost.listingTokens.toLocaleString()} tokens**, on every request`,
+    `- Loading every skill in full: ~${report.contextCost.fullInventoryTokens.toLocaleString()} tokens`,
+    `- One activated skill: ~${report.contextCost.meanSkillTokens.toLocaleString()} tokens mean, ~${report.contextCost.largestSkillTokens.toLocaleString()} largest`,
+    ...report.contextCost.tokensPerUsedSkill !== null ? [`- Listing cost per skill that actually gets used: **~${report.contextCost.tokensPerUsedSkill.toLocaleString()} tokens**`] : [],
+    "",
+    `Progressive disclosure moves the listing behind a tool call and loads a body only on activation: ~${report.contextCost.meanSkillTokens.toLocaleString()} tokens when a skill is wanted, instead of ~${report.contextCost.listingTokens.toLocaleString()} tokens whether or not one is.`,
     ""
   ];
   if (report.used.length > 0) {
