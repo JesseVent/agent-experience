@@ -13,15 +13,34 @@ On a real inventory of **277 installed skills**:
 
 | | |
 |---|---|
-| Listing every name + description | **~22,000 tokens, on every single request** |
-| Loading one skill when you actually want it | ~2,300 tokens |
+| Flat listing of every name + description | **~22,000 tokens, on every single request** |
 | Skills ever invoked, across 143 sessions | **7** |
 | Invocation rate | 0.14% of all tool calls |
 | Listing cost per skill that ever gets used | **~3,100 tokens** |
 
 Twenty-two thousand tokens of permanent context overhead to advertise a library
-that fires roughly once per seven hundred tool calls. Every one of those tokens
-is spent before the model knows whether the task needs a skill at all.
+that fires roughly once per seven hundred tool calls — all spent before the
+model knows whether the task needs a skill at all.
+
+Worse, that cost is **linear in inventory size**, so the catalogue itself has a
+ceiling. At ~80 tokens per skill a thousand skills would be ~80k tokens of
+system prompt, and a few thousand simply will not fit.
+
+## What this changes
+
+Measured against the same inventory, through the MCP server:
+
+| Call | Result | Cost |
+|---|---|---|
+| `skills_list` (no arguments) | **all 263 skills, complete** | **~1,900 tokens** |
+| `skills_list({query: "supabase"})` | 9 matches with descriptions | ~900 tokens |
+| `activate_skill({name: "supabase"})` | the one skill you chose | ~2,300 tokens |
+| Nothing needed this turn | — | **0 tokens** |
+
+~7 tokens per skill instead of ~80, because browsing needs names and only the
+narrowed set needs prose. **A thousand skills is ~7k tokens; ten thousand is
+~70k.** The inventory stops being bounded by the context window, and nothing is
+paid at all on turns where no skill is used.
 
 *(Your numbers will differ — the audit below prints them for your machine.)*
 
@@ -32,17 +51,26 @@ MCP primitive, so the cost is paid **when a stage is reached**, not upfront:
 
 | Stage | Cost | MCP primitive |
 |---|---|---|
-| **Discovery** — name + description | ~100 tokens/skill, on request | `skills_list` tool |
+| **Discovery** — what exists | ~7 tokens/skill, on request | `skills_list` tool |
 | **Activation** — full `SKILL.md` body | ~2,300 tokens, one skill | `activate_skill` tool |
 | **Resources** — bundled scripts, references, assets | on demand, per file | `skill://{name}/{path}` |
 
 The catalogue leaves the system prompt entirely. The model calls `skills_list`
-when it wants to know what's available, `activate_skill` when it has chosen, and
+when it wants to know what's available, `activate_skill` once it has chosen, and
 reads bundled files through `skill://` URIs only if the skill's instructions
 point at them.
 
+Discovery has three levels, so breadth is cheap and prose is bought only where
+it's needed:
+
+- **`detail: "names"`** (default with no query) — every skill name, grouped by
+  root, uncapped. The complete catalogue for less than one activated skill.
+- **`detail: "summary"`** (default with a query) — matching skills with
+  descriptions truncated to 200 characters. Enough to choose between hits.
+- **`detail: "full"`** — untruncated descriptions and bundle metadata.
+
 Two stable tools plus one resource template — **not** one tool per skill, which
-would reintroduce the same prompt bloat through the tool list.
+would reintroduce the same bloat through the tool list instead of the prompt.
 
 ## Install
 

@@ -37056,7 +37056,10 @@ var SkillsListInputSchema = external_exports.object({
   query: external_exports.string().optional().describe("Case-insensitive substring filter on skill name and description. Omit to list all."),
   root: external_exports.string().optional().describe('Filter to a specific root, e.g. ".agents", ".claude", "project", "plugin:browser-use".'),
   includeDisabled: external_exports.boolean().optional().describe("Include skills marked disable-model-invocation or user-invocable=false. Default false."),
-  limit: external_exports.number().int().positive().max(500).optional().describe("Maximum number of skills to return. Default 100.")
+  limit: external_exports.number().int().positive().max(2e3).optional().describe("Maximum number of skills to return. Default: unlimited for detail='names', 50 otherwise."),
+  detail: external_exports.enum(["names", "summary", "full"]).optional().describe(
+    "How much to return per skill. 'names' = name only, grouped by root \u2014 the whole inventory for a fraction of the cost of one skill. 'summary' = name + description truncated to 200 chars. 'full' = untruncated descriptions and bundle metadata. Default: 'names' with no query, 'summary' with one."
+  )
 });
 var ActivateSkillInputSchema = external_exports.object({
   name: external_exports.string().min(1).describe("The skill name (matches the SKILL.md 'name' field and the directory name)."),
@@ -37085,16 +37088,26 @@ function jsonResult(value) {
 }
 
 // src/tools/skills-list.ts
-function summarise(skill) {
+var SUMMARY_DESCRIPTION_CHARS = 200;
+var DEFAULT_DETAIL_LIMIT = 50;
+function summarise(skill, descriptionChars) {
+  const description = descriptionChars !== void 0 && skill.description.length > descriptionChars ? `${skill.description.slice(0, descriptionChars).trimEnd()}\u2026` : skill.description;
   return {
     name: skill.name,
-    description: skill.description,
+    description,
     root: skill.root,
     hasBundle: skill.bundleFiles.length > 0,
     bundleFileCount: skill.bundleFiles.length,
     sizeBytes: skill.sizeBytes,
     disabled: skill.disabled
   };
+}
+function groupNames(skills) {
+  const byRoot = {};
+  for (const skill of skills) {
+    (byRoot[skill.root] ??= []).push(skill.name);
+  }
+  return byRoot;
 }
 function relevance(skill, query) {
   const q = query.toLowerCase();
@@ -37112,13 +37125,14 @@ function registerSkillsListTool(server, index) {
     "skills_list",
     {
       title: "List discoverable Agent Skills",
-      description: "List available Agent Skills (name + description + bundle metadata). Use this to find a skill for the current task, then call activate_skill to load its full instructions. Results are cacheable (5-minute TTL) since the skill inventory changes rarely.",
+      description: "Find an Agent Skill for the current task, then call activate_skill to load its instructions. Called with no arguments it returns every skill name grouped by root \u2014 the complete catalogue, cheaply. Pass a query to get matching skills with descriptions. Results are cacheable (5-minute TTL) since the inventory changes rarely.",
       inputSchema: SkillsListInputSchema,
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async (rawArgs) => {
       const args2 = SkillsListInputSchema.parse(rawArgs);
-      const limit = args2.limit ?? 100;
+      const hasQuery = args2.query !== void 0 && args2.query.length > 0;
+      const detail = args2.detail ?? (hasQuery ? "summary" : "names");
       const includeDisabled = args2.includeDisabled === true;
       let skills = [...index.list()];
       if (!includeDisabled) {
@@ -37127,21 +37141,36 @@ function registerSkillsListTool(server, index) {
       if (args2.root !== void 0) {
         skills = skills.filter((s) => s.root === args2.root);
       }
-      if (args2.query !== void 0 && args2.query.length > 0) {
+      if (hasQuery) {
         const q = args2.query.toLowerCase();
         const scored = skills.map((s) => ({ s, r: relevance(s, args2.query) })).filter(({ s }) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)).sort((a, b) => b.r - a.r);
         skills = scored.map(({ s }) => s);
       } else {
         skills.sort((a, b) => a.name.localeCompare(b.name));
       }
-      const truncated = skills.length > limit;
+      const total = skills.length;
+      if (detail === "names") {
+        const page2 = args2.limit !== void 0 ? skills.slice(0, args2.limit) : skills;
+        return jsonResult({
+          skills: groupNames(page2),
+          total,
+          returned: page2.length,
+          truncated: page2.length < total,
+          detail,
+          hint: "Names only. Pass a query for descriptions of matching skills, or detail:'full' for everything. Then call activate_skill to load one."
+        });
+      }
+      const limit = args2.limit ?? DEFAULT_DETAIL_LIMIT;
       const page = skills.slice(0, limit);
+      const truncated = total > limit;
+      const descriptionChars = detail === "summary" ? SUMMARY_DESCRIPTION_CHARS : void 0;
       return jsonResult({
-        skills: page.map(summarise),
-        total: skills.length,
+        skills: page.map((s) => summarise(s, descriptionChars)),
+        total,
         returned: page.length,
         truncated,
-        ...truncated ? { hint: `Refine your query or increase 'limit' to see more (showing ${page.length} of ${skills.length}).` } : {}
+        detail,
+        ...truncated ? { hint: `Showing ${page.length} of ${total}. Refine the query or raise 'limit'.` } : {}
       });
     }
   );
