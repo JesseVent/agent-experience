@@ -1,0 +1,18 @@
+{
+  "name": "agent-experience-evals",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval": "node run.mjs",
+    "eval:real": "node run.mjs --real",
+    "sweep": "node inventory-sweep.mjs",
+    "sweep:refs": "node inventory-sweep.mjs --with-references",
+    "resurface": "node resurface.mjs",
+    "prune": "node prune.mjs",
+    "prune:apply": "node prune.mjs --apply"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.4.3"
+  }
+}
