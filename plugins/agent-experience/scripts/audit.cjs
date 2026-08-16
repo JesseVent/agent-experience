@@ -7420,11 +7420,14 @@ function parseSkillMd(contents) {
       `name '${name}' violates the spec (1-64 chars, lowercase a-z 0-9 hyphens, no leading/trailing/consecutive hyphens)`
     );
   }
-  const description = normaliseDescription(fm.description);
+  let description = normaliseDescription(fm.description);
   if (description.length === 0) {
     throw new SkillParseError("MISSING_DESCRIPTION", "frontmatter is missing the required 'description' field");
   }
   if (description.length > 1024) {
+    // Truncate rather than reject — the skill is still usable, the description
+    // just needs trimming for the discovery list.
+    description = `${description.slice(0, 1023).trimEnd()}\u2026`;
   }
   const disableModelInvocation = fm["disable-model-invocation"] === true;
   const userInvocable = fm["user-invocable"];

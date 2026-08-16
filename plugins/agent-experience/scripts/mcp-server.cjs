@@ -36803,11 +36803,14 @@ function parseSkillMd(contents) {
       `name '${name}' violates the spec (1-64 chars, lowercase a-z 0-9 hyphens, no leading/trailing/consecutive hyphens)`
     );
   }
-  const description = normaliseDescription(fm.description);
+  let description = normaliseDescription(fm.description);
   if (description.length === 0) {
     throw new SkillParseError("MISSING_DESCRIPTION", "frontmatter is missing the required 'description' field");
   }
   if (description.length > 1024) {
+    // Truncate rather than reject — the skill is still usable, the description
+    // just needs trimming for the discovery list.
+    description = `${description.slice(0, 1023).trimEnd()}\u2026`;
   }
   const disableModelInvocation = fm["disable-model-invocation"] === true;
   const userInvocable = fm["user-invocable"];
@@ -37057,6 +37060,7 @@ var SkillsListInputSchema = external_exports.object({
   root: external_exports.string().optional().describe('Filter to a specific root, e.g. ".agents", ".claude", "project", "plugin:browser-use".'),
   includeDisabled: external_exports.boolean().optional().describe("Include skills marked disable-model-invocation or user-invocable=false. Default false."),
   limit: external_exports.number().int().positive().max(2e3).optional().describe("Maximum number of skills to return. Default: unlimited for detail='names', 50 otherwise."),
+  offset: external_exports.number().int().nonnegative().max(1e5).optional().describe("Index to start the page at, for walking the full listing in limit-sized pages. Default 0."),
   detail: external_exports.enum(["names", "summary", "full"]).optional().describe(
     "How much to return per skill. 'names' = name only, grouped by root \u2014 the whole inventory for a fraction of the cost of one skill. 'summary' = name + description truncated to 200 chars. 'full' = untruncated descriptions and bundle metadata. Default: 'names' with no query, 'summary' with one."
   )
@@ -37125,7 +37129,7 @@ function registerSkillsListTool(server, index) {
     "skills_list",
     {
       title: "List discoverable Agent Skills",
-      description: "Find an Agent Skill for the current task, then call activate_skill to load its instructions. Called with no arguments it returns every skill name grouped by root \u2014 the complete catalogue, cheaply. Pass a query to get matching skills with descriptions. Results are cacheable (5-minute TTL) since the inventory changes rarely.",
+      description: "Find an Agent Skill for the current task, then call activate_skill to load its instructions. Called with no arguments it returns every skill name grouped by root \u2014 the complete catalogue, cheaply. Pass a query to get matching skills with descriptions. Use limit and offset to walk the full listing in pages. Results are cacheable (5-minute TTL) since the inventory changes rarely.",
       inputSchema: SkillsListInputSchema,
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
@@ -37150,27 +37154,39 @@ function registerSkillsListTool(server, index) {
       }
       const total = skills.length;
       if (detail === "names") {
-        const page2 = args2.limit !== void 0 ? skills.slice(0, args2.limit) : skills;
+        const offset = args2.offset ?? 0;
+        const page2 = args2.limit !== void 0 ? skills.slice(offset, offset + args2.limit) : skills.slice(offset);
         return jsonResult({
           skills: groupNames(page2),
           total,
           returned: page2.length,
-          truncated: page2.length < total,
+          truncated: offset + page2.length < total,
           detail,
           hint: "Names only. Pass a query for descriptions of matching skills, or detail:'full' for everything. Then call activate_skill to load one."
         });
       }
       const limit = args2.limit ?? DEFAULT_DETAIL_LIMIT;
-      const page = skills.slice(0, limit);
-      const truncated = total > limit;
+      const offset = args2.offset ?? 0;
+      const page = skills.slice(offset, offset + limit);
+      const truncated = offset + page.length < total;
       const descriptionChars = detail === "summary" ? SUMMARY_DESCRIPTION_CHARS : void 0;
+      const rootsByName = /* @__PURE__ */ new Map();
+      for (const s of skills) {
+        const roots = rootsByName.get(s.name);
+        if (roots) roots.push(s.root);
+        else rootsByName.set(s.name, [s.root]);
+      }
       return jsonResult({
-        skills: page.map((s) => summarise(s, descriptionChars)),
+        skills: page.map((s) => {
+          const summary = summarise(s, descriptionChars);
+          const roots = rootsByName.get(s.name);
+          return roots && roots.length > 1 ? { ...summary, duplicateRoots: roots } : summary;
+        }),
         total,
         returned: page.length,
         truncated,
         detail,
-        ...truncated ? { hint: `Showing ${page.length} of ${total}. Refine the query or raise 'limit'.` } : {}
+        ...truncated ? { hint: `Showing ${offset + 1}-${offset + page.length} of ${total}. Refine the query, raise 'limit', or advance 'offset'.` } : {}
       });
     }
   );

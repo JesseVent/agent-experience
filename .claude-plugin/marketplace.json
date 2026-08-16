@@ -9,7 +9,7 @@
       "name": "agent-experience",
       "source": "./plugins/agent-experience",
       "description": "Serve your Agent Skills through MCP with progressive disclosure — discovery, activation, and bundled resources on demand — instead of loading the whole catalogue into every prompt. Includes an inventory audit and provenance/update tools.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "author": {
         "name": "JesseVent"
       },
