@@ -17,11 +17,34 @@ across commits.
 bun install          # once; dev-only deps, the plugin itself stays dependency-free
 bun run eval         # full fixture suite (~20s): 74 checks across 11 suites
 bun run eval:real    # read-only checks against your actual inventory
+bun run behavioral   # 50 LLM-driven cases: does a model activate the right skill?
 ```
 
 Flags: `--suite scale,isolation` filters, `--regen` rebuilds fixtures,
 `--help` for usage. Reports land in `evals/report/eval-report.{md,json}`.
 Exit code is 1 on any unexpected failure — CI-able as-is.
+
+## Behavioral layer — does a model actually navigate the tiers?
+
+The deterministic suites prove the protocol contract; the behavioral layer
+proves the behavior. 25 fixture skills with honest "use when…" descriptions,
+50 task prompts (one containing the skill's trigger vocabulary, one paraphrased
+near-miss that avoids it), run through the real MCP server via a standard
+tool-calling loop against a cheap model. Binary score per case: did the model
+call `activate_skill` with the expected skill?
+
+```bash
+ANTHROPIC_API_KEY=… BEHAVIORAL_MODEL=<cheap model id> bun run behavioral
+bun run behavioral -- --limit 5      # smoke
+bun run behavioral -- --only 11a,11b # specific cases
+```
+
+Speaks the Anthropic Messages protocol against any compatible endpoint
+(`ANTHROPIC_BASE_URL`), so OpenRouter and friends work. Costs a few cents on
+a mini-class model; deliberately NOT in CI. Report lands in
+`evals/report/behavioral-report.{md,json}` with exact-vs-paraphrase splits,
+hallucinated-activation counts (SKILL_NOT_FOUND = the model guessed a name
+instead of listing), and journey tokens against the flat-listing cost.
 
 ## Full-inventory sweep — what actually loads + management shortlists
 

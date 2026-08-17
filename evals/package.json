@@ -5,6 +5,7 @@
   "scripts": {
     "eval": "node run.mjs",
     "eval:real": "node run.mjs --real",
+    "behavioral": "node behavioral/run.mjs",
     "sweep": "node inventory-sweep.mjs",
     "sweep:refs": "node inventory-sweep.mjs --with-references",
     "resurface": "node resurface.mjs",
