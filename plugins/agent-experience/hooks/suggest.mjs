@@ -13,11 +13,13 @@
  *   - fires only on multi-term matches above a threshold
  *   - suggests at most MAX_SUGGESTIONS, phrased as availability, not instruction
  *   - stays silent on short prompts, repeats, and anything it is unsure about
+ *   - orders equally-matched candidates by local outcome evidence when the
+ *     experience log has any (same estimate as the server's ranking)
  *   - exits 0 and prints nothing on any error — never blocks a prompt
  *
  * Disable with AGENT_EXPERIENCE_SUGGEST=0.
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -28,6 +30,12 @@ const MIN_TERM_HITS = 3;
 const MIN_PROMPT_CHARS = 25;
 /** Do not re-suggest the same skill within this window. */
 const COOLDOWN_MS = 6 * 60 * 60 * 1000;
+/** Daily event files read for evidence ordering — the recent window is plenty. */
+const EVIDENCE_FILES = 14;
+/** Hard ceiling on lines parsed, so a huge history cannot stall the prompt path. */
+const EVIDENCE_MAX_LINES = 20_000;
+/** Days over which an outcome's weight halves — mirrors the server's ranking. */
+const EVIDENCE_HALF_LIFE_DAYS = 14;
 
 function dataDir() {
   return process.env.AGENT_EXPERIENCE_DIR ?? join(homedir(), ".agents", "experience");
@@ -69,6 +77,66 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/**
+ * Skill name → evidence adjustment in [-1, 1], from the same daily event files
+ * the server ranks with: Laplace-smoothed, recency-weighted pass estimate
+ * scaled by evidence volume. 0 when nothing has been reported for a name.
+ *
+ * Best-effort by construction — any failure yields an empty map and the hook
+ * falls back to pure match-count ordering.
+ */
+function evidenceMap() {
+  const out = new Map();
+  if (process.env.AGENT_EXPERIENCE === "0") return out;
+  let files;
+  try {
+    files = readdirSync(join(dataDir(), "events"))
+      .filter((n) => n.endsWith(".jsonl"))
+      .sort()
+      .slice(-EVIDENCE_FILES);
+  } catch {
+    return out;
+  }
+  const weighted = new Map();
+  let scanned = 0;
+  const now = Date.now();
+  for (const file of files) {
+    let lines;
+    try {
+      lines = readFileSync(join(dataDir(), "events", file), "utf8").split("\n");
+    } catch {
+      continue;
+    }
+    for (const line of lines) {
+      if (line.length === 0) continue;
+      if (++scanned > EVIDENCE_MAX_LINES) break;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (event?.type !== "outcome" || typeof event?.skill?.name !== "string") continue;
+      const ts = Date.parse(event.ts);
+      if (Number.isNaN(ts)) continue;
+      const ageDays = Math.max(0, (now - ts) / 86_400_000);
+      const weight = Math.pow(0.5, ageDays / EVIDENCE_HALF_LIFE_DAYS);
+      const success = event.outcome === "success" ? 1 : event.outcome === "partial" ? 0.5 : 0;
+      const bucket = weighted.get(event.skill.name) ?? { successes: 0, outcomes: 0 };
+      bucket.successes += weight * success;
+      bucket.outcomes += weight;
+      weighted.set(event.skill.name, bucket);
+    }
+  }
+  for (const [name, { successes, outcomes }] of weighted) {
+    if (outcomes <= 0) continue;
+    const pass = (successes + 1) / (outcomes + 2);
+    const confidence = outcomes / (outcomes + 5);
+    out.set(name, (2 * pass - 1) * confidence);
+  }
+  return out;
+}
+
 function main(input) {
   if (process.env.AGENT_EXPERIENCE_SUGGEST === "0") return;
 
@@ -93,17 +161,21 @@ function main(input) {
   );
 
   const cooldown = recentlySuggested();
+  const evidence = evidenceMap();
   const hits = [];
   for (const candidate of audit.candidates) {
     if (typeof candidate?.name !== "string" || !Array.isArray(candidate.matchedTerms)) continue;
     if (cooldown.has(candidate.name)) continue;
     const matched = candidate.matchedTerms.filter((t) => promptTerms.has(t));
     if (matched.length < MIN_TERM_HITS) continue;
-    hits.push({ name: candidate.name, matched, score: matched.length });
+    hits.push({ name: candidate.name, matched, score: matched.length, evidence: evidence.get(candidate.name) ?? 0 });
   }
   if (hits.length === 0) return;
 
-  hits.sort((a, b) => b.score - a.score);
+  // Match strength first; among equally-matched candidates, local outcome
+  // evidence decides. A candidate with a failure-heavy record ranks below one
+  // with no record at all.
+  hits.sort((a, b) => b.score - a.score || b.evidence - a.evidence);
   const chosen = hits.slice(0, MAX_SUGGESTIONS);
 
   const lines = chosen.map((h) => `  - ${h.name} (matched: ${h.matched.slice(0, 5).join(", ")})`);

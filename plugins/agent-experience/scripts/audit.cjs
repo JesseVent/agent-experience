@@ -7425,8 +7425,6 @@ function parseSkillMd(contents) {
     throw new SkillParseError("MISSING_DESCRIPTION", "frontmatter is missing the required 'description' field");
   }
   if (description.length > 1024) {
-    // Truncate rather than reject — the skill is still usable, the description
-    // just needs trimming for the discovery list.
     description = `${description.slice(0, 1023).trimEnd()}\u2026`;
   }
   const disableModelInvocation = fm["disable-model-invocation"] === true;

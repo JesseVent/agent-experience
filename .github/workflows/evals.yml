@@ -1,0 +1,26 @@
+name: evals
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  fixture-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dev-only eval dependencies
+        run: bun install
+        working-directory: evals
+      - name: Run the disclosure-contract suite (fixture mode)
+        run: bun run eval
+        working-directory: evals
+      - name: Upload eval report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: evals/report/

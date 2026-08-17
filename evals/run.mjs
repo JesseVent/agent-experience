@@ -27,11 +27,13 @@ import { suite as tierDefaults } from "./suites/tier-defaults.mjs";
 import { suite as sizeOrdering } from "./suites/size-ordering.mjs";
 import { suite as pagination } from "./suites/pagination.mjs";
 import { suite as queryRelevance } from "./suites/query-relevance.mjs";
+import { suite as evidenceRanking } from "./suites/evidence-ranking.mjs";
 import { suite as activation } from "./suites/activation.mjs";
 import { suite as resourcesSecurity } from "./suites/resources-security.mjs";
 import { suite as isolation } from "./suites/isolation.mjs";
 import { suite as scale } from "./suites/scale.mjs";
 import { suite as managementListing } from "./suites/management-listing.mjs";
+import { suite as maintenance } from "./suites/maintenance.mjs";
 import { suite as resurfacing } from "./suites/resurfacing.mjs";
 import { suite as realInventory } from "./suites/real-inventory.mjs";
 
@@ -40,11 +42,13 @@ const ALL_SUITES = [
   sizeOrdering,
   pagination,
   queryRelevance,
+  evidenceRanking,
   activation,
   resourcesSecurity,
   isolation,
   scale,
   managementListing,
+  maintenance,
   resurfacing,
   realInventory,
 ];

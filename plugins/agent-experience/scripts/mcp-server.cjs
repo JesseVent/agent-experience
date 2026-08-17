@@ -36808,8 +36808,6 @@ function parseSkillMd(contents) {
     throw new SkillParseError("MISSING_DESCRIPTION", "frontmatter is missing the required 'description' field");
   }
   if (description.length > 1024) {
-    // Truncate rather than reject — the skill is still usable, the description
-    // just needs trimming for the discovery list.
     description = `${description.slice(0, 1023).trimEnd()}\u2026`;
   }
   const disableModelInvocation = fm["disable-model-invocation"] === true;
@@ -37054,6 +37052,9 @@ function resolveSkillResource(index, name, path) {
   return { skill, absPath };
 }
 
+// src/tools/skills-list.ts
+var import_node_path4 = require("node:path");
+
 // src/schema.ts
 var SkillsListInputSchema = external_exports.object({
   query: external_exports.string().optional().describe("Case-insensitive substring filter on skill name and description. Omit to list all."),
@@ -37083,117 +37084,10 @@ var ActivateSkillInputSchema = external_exports.object({
   tags: external_exports.array(external_exports.string().regex(/^[a-z0-9][a-z0-9._-]*$/).max(32)).max(8).optional().describe("Up to 8 lowercase slug tags describing the task context (e.g. 'typescript'). No spaces or prose.")
 });
 
-// src/tools/shared.ts
-function jsonResult(value) {
-  return {
-    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
-    structuredContent: value
-  };
-}
-
-// src/tools/skills-list.ts
-var SUMMARY_DESCRIPTION_CHARS = 200;
-var DEFAULT_DETAIL_LIMIT = 50;
-function summarise(skill, descriptionChars) {
-  const description = descriptionChars !== void 0 && skill.description.length > descriptionChars ? `${skill.description.slice(0, descriptionChars).trimEnd()}\u2026` : skill.description;
-  return {
-    name: skill.name,
-    description,
-    root: skill.root,
-    hasBundle: skill.bundleFiles.length > 0,
-    bundleFileCount: skill.bundleFiles.length,
-    sizeBytes: skill.sizeBytes,
-    disabled: skill.disabled
-  };
-}
-function groupNames(skills) {
-  const byRoot = {};
-  for (const skill of skills) {
-    (byRoot[skill.root] ??= []).push(skill.name);
-  }
-  return byRoot;
-}
-function relevance(skill, query) {
-  const q = query.toLowerCase();
-  const name = skill.name.toLowerCase();
-  const desc = skill.description.toLowerCase();
-  let score = 0;
-  if (name === q) score += 100;
-  else if (name.includes(q)) score += 50;
-  if (desc.includes(q)) score += 10;
-  if (name.startsWith(q)) score += 20;
-  return score;
-}
-function registerSkillsListTool(server, index) {
-  server.registerTool(
-    "skills_list",
-    {
-      title: "List discoverable Agent Skills",
-      description: "Find an Agent Skill for the current task, then call activate_skill to load its instructions. Called with no arguments it returns every skill name grouped by root \u2014 the complete catalogue, cheaply. Pass a query to get matching skills with descriptions. Use limit and offset to walk the full listing in pages. Results are cacheable (5-minute TTL) since the inventory changes rarely.",
-      inputSchema: SkillsListInputSchema,
-      annotations: { readOnlyHint: true, idempotentHint: true }
-    },
-    async (rawArgs) => {
-      const args2 = SkillsListInputSchema.parse(rawArgs);
-      const hasQuery = args2.query !== void 0 && args2.query.length > 0;
-      const detail = args2.detail ?? (hasQuery ? "summary" : "names");
-      const includeDisabled = args2.includeDisabled === true;
-      let skills = [...index.list()];
-      if (!includeDisabled) {
-        skills = skills.filter((s) => !s.disabled);
-      }
-      if (args2.root !== void 0) {
-        skills = skills.filter((s) => s.root === args2.root);
-      }
-      if (hasQuery) {
-        const q = args2.query.toLowerCase();
-        const scored = skills.map((s) => ({ s, r: relevance(s, args2.query) })).filter(({ s }) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)).sort((a, b) => b.r - a.r);
-        skills = scored.map(({ s }) => s);
-      } else {
-        skills.sort((a, b) => a.name.localeCompare(b.name));
-      }
-      const total = skills.length;
-      if (detail === "names") {
-        const offset = args2.offset ?? 0;
-        const page2 = args2.limit !== void 0 ? skills.slice(offset, offset + args2.limit) : skills.slice(offset);
-        return jsonResult({
-          skills: groupNames(page2),
-          total,
-          returned: page2.length,
-          truncated: offset + page2.length < total,
-          detail,
-          hint: "Names only. Pass a query for descriptions of matching skills, or detail:'full' for everything. Then call activate_skill to load one."
-        });
-      }
-      const limit = args2.limit ?? DEFAULT_DETAIL_LIMIT;
-      const offset = args2.offset ?? 0;
-      const page = skills.slice(offset, offset + limit);
-      const truncated = offset + page.length < total;
-      const descriptionChars = detail === "summary" ? SUMMARY_DESCRIPTION_CHARS : void 0;
-      const rootsByName = /* @__PURE__ */ new Map();
-      for (const s of skills) {
-        const roots = rootsByName.get(s.name);
-        if (roots) roots.push(s.root);
-        else rootsByName.set(s.name, [s.root]);
-      }
-      return jsonResult({
-        skills: page.map((s) => {
-          const summary = summarise(s, descriptionChars);
-          const roots = rootsByName.get(s.name);
-          return roots && roots.length > 1 ? { ...summary, duplicateRoots: roots } : summary;
-        }),
-        total,
-        returned: page.length,
-        truncated,
-        detail,
-        ...truncated ? { hint: `Showing ${offset + 1}-${offset + page.length} of ${total}. Refine the query, raise 'limit', or advance 'offset'.` } : {}
-      });
-    }
-  );
-}
-
-// src/tools/activate-skill.ts
-var import_node_fs5 = require("node:fs");
+// src/experience/recorder.ts
+var import_node_fs2 = require("node:fs");
+var import_node_os2 = require("node:os");
+var import_node_path2 = require("node:path");
 
 // src/experience/events.ts
 var import_node_crypto = require("node:crypto");
@@ -37268,9 +37162,6 @@ function platformBucket(p) {
 }
 
 // src/experience/recorder.ts
-var import_node_fs2 = require("node:fs");
-var import_node_os2 = require("node:os");
-var import_node_path2 = require("node:path");
 var MAX_LINE_BYTES = 4e3;
 function experienceDir() {
   const override = process.env["AGENT_EXPERIENCE_DIR"];
@@ -37359,20 +37250,305 @@ function envContext(transport) {
   };
 }
 
+// src/experience/query.ts
+var import_node_fs3 = require("node:fs");
+var import_node_path3 = require("node:path");
+var MAX_LINES_SCANNED = 2e5;
+function filesInWindow(eventsDir, sinceDays) {
+  let names;
+  try {
+    names = (0, import_node_fs3.readdirSync)(eventsDir).filter((n) => n.endsWith(".jsonl")).sort();
+  } catch {
+    return [];
+  }
+  const cutoff = new Date(Date.now() - sinceDays * 864e5).toISOString().slice(0, 10);
+  return names.filter((n) => n.slice(0, 10) >= cutoff).map((n) => (0, import_node_path3.join)(eventsDir, n));
+}
+function readEvents(eventsDir, query = {}) {
+  const out = [];
+  let scanned = 0;
+  for (const file2 of filesInWindow(eventsDir, query.sinceDays ?? 30)) {
+    let contents;
+    try {
+      contents = (0, import_node_fs3.readFileSync)(file2, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of contents.split("\n")) {
+      if (line.length === 0) continue;
+      if (++scanned > MAX_LINES_SCANNED) return out;
+      let candidate;
+      try {
+        candidate = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const parsed = ExperienceEventSchema.safeParse(candidate);
+      if (!parsed.success) continue;
+      const event = parsed.data;
+      if (query.skill !== void 0 && event.skill.name !== query.skill) continue;
+      if (query.runId !== void 0 && event.runId !== query.runId) continue;
+      out.push(event);
+    }
+  }
+  return out;
+}
+function successWeight(event) {
+  if (event.outcome === "success") return 1;
+  if (event.outcome === "partial") return 0.5;
+  return 0;
+}
+function summarise(events) {
+  const activations = events.filter((e) => e.type === "activated").length;
+  const outcomeEvents = events.filter((e) => e.type === "outcome");
+  const successes = outcomeEvents.reduce((sum, e) => sum + successWeight(e), 0);
+  const byErrorClass = {};
+  for (const event of outcomeEvents) {
+    if (event.errorClass === "none") continue;
+    byErrorClass[event.errorClass] = (byErrorClass[event.errorClass] ?? 0) + 1;
+  }
+  const versions = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    const bucket = versions.get(event.skill.contentHash) ?? { activations: 0, outcomes: 0, successes: 0 };
+    if (event.type === "activated") bucket.activations += 1;
+    else {
+      bucket.outcomes += 1;
+      bucket.successes += successWeight(event);
+    }
+    versions.set(event.skill.contentHash, bucket);
+  }
+  const timestamps = events.map((e) => e.ts).sort();
+  return {
+    activations,
+    outcomes: outcomeEvents.length,
+    closureRate: activations === 0 ? 0 : outcomeEvents.length / activations,
+    successes,
+    passRate: outcomeEvents.length === 0 ? null : successes / outcomeEvents.length,
+    byErrorClass,
+    byVersion: [...versions.entries()].map(([contentHash, v]) => ({
+      contentHash,
+      activations: v.activations,
+      outcomes: v.outcomes,
+      successes: v.successes,
+      passRate: v.outcomes === 0 ? null : v.successes / v.outcomes
+    })).sort((a, b) => b.activations + b.outcomes - (a.activations + a.outcomes)),
+    firstSeen: timestamps[0],
+    lastSeen: timestamps[timestamps.length - 1]
+  };
+}
+function observations(skill, stats) {
+  const out = [];
+  if (stats.activations === 0 && stats.outcomes === 0) {
+    return [`No recorded activity for '${skill}'.`];
+  }
+  out.push(
+    `'${skill}': ${stats.activations} activation(s), ${stats.outcomes} reported outcome(s)${stats.outcomes > 0 ? `, ${stats.successes} counted as success` : ""}.`
+  );
+  for (const [errorClass, count] of Object.entries(stats.byErrorClass).sort((a, b) => b[1] - a[1])) {
+    out.push(`Failure mode '${errorClass}': ${count} of ${stats.outcomes} reported outcome(s).`);
+  }
+  const withOutcomes = stats.byVersion.filter((v) => v.outcomes > 0);
+  if (withOutcomes.length >= 2) {
+    const parts = withOutcomes.map(
+      (v) => `${v.contentHash.slice(0, 8)}: ${v.successes}/${v.outcomes}`
+    );
+    out.push(
+      `Versions differ (${parts.join(", ")}). Differs from \u2014 not better than; a content hash records change, not improvement. Confirm with an eval run.`
+    );
+  }
+  return out;
+}
+
+// src/experience/ranking.ts
+var DEFAULT_HALF_LIFE_DAYS = 14;
+var DEFAULT_CONFIDENCE_K = 5;
+function successWeight2(event) {
+  if (event.outcome === "success") return 1;
+  if (event.outcome === "partial") return 0.5;
+  return 0;
+}
+function estimate(events, now, options = {}) {
+  const halfLifeDays = options.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
+  let weightedSuccesses = 0;
+  let weightedOutcomes = 0;
+  for (const event of events) {
+    if (event.type !== "outcome") continue;
+    const ts = Date.parse(event.ts);
+    if (Number.isNaN(ts)) continue;
+    const ageDays = Math.max(0, (now - ts) / 864e5);
+    const weight = Math.pow(0.5, ageDays / halfLifeDays);
+    weightedOutcomes += weight;
+    weightedSuccesses += weight * successWeight2(event);
+  }
+  if (weightedOutcomes <= 0) return null;
+  return {
+    passEstimate: (weightedSuccesses + 1) / (weightedOutcomes + 2),
+    weightedOutcomes
+  };
+}
+function evidenceAdjustment(events, now, options = {}) {
+  const est = estimate(events, now, options);
+  if (est === null) return 0;
+  const k = options.confidenceK ?? DEFAULT_CONFIDENCE_K;
+  const confidence = est.weightedOutcomes / (est.weightedOutcomes + k);
+  return (2 * est.passEstimate - 1) * confidence;
+}
+function buildEvidenceMap(eventsDir, options = {}) {
+  const { sinceDays, now = Date.now(), ...evidenceOptions } = options;
+  const bySkill = /* @__PURE__ */ new Map();
+  for (const event of readEvents(eventsDir, sinceDays !== void 0 ? { sinceDays } : {})) {
+    const list = bySkill.get(event.skill.name);
+    if (list) list.push(event);
+    else bySkill.set(event.skill.name, [event]);
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const [name, list] of bySkill) {
+    out.set(name, evidenceAdjustment(list, now, evidenceOptions));
+  }
+  return out;
+}
+
+// src/tools/shared.ts
+function jsonResult(value) {
+  return {
+    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+    structuredContent: value
+  };
+}
+
+// src/tools/skills-list.ts
+var SUMMARY_DESCRIPTION_CHARS = 200;
+var DEFAULT_DETAIL_LIMIT = 50;
+var EVIDENCE_WEIGHT = 10;
+function loadEvidence() {
+  if (!recordingEnabled()) return /* @__PURE__ */ new Map();
+  return buildEvidenceMap((0, import_node_path4.join)(experienceDir(), "events"));
+}
+function summarise2(skill, descriptionChars) {
+  const description = descriptionChars !== void 0 && skill.description.length > descriptionChars ? `${skill.description.slice(0, descriptionChars).trimEnd()}\u2026` : skill.description;
+  return {
+    name: skill.name,
+    description,
+    root: skill.root,
+    hasBundle: skill.bundleFiles.length > 0,
+    bundleFileCount: skill.bundleFiles.length,
+    sizeBytes: skill.sizeBytes,
+    disabled: skill.disabled
+  };
+}
+function groupNames(skills) {
+  const byRoot = {};
+  for (const skill of skills) {
+    (byRoot[skill.root] ??= []).push(skill.name);
+  }
+  return byRoot;
+}
+function relevance(skill, query) {
+  const q = query.toLowerCase();
+  const name = skill.name.toLowerCase();
+  const desc = skill.description.toLowerCase();
+  let score = 0;
+  if (name === q) score += 100;
+  else if (name.includes(q)) score += 50;
+  if (desc.includes(q)) score += 10;
+  if (name.startsWith(q)) score += 20;
+  return score;
+}
+function registerSkillsListTool(server, index) {
+  server.registerTool(
+    "skills_list",
+    {
+      title: "List discoverable Agent Skills",
+      description: "Find an Agent Skill for the current task, then call activate_skill to load its instructions. Called with no arguments it returns every skill name grouped by root \u2014 the complete catalogue, cheaply. Pass a query to get matching skills with descriptions, ordered by relevance and then by outcome evidence recorded on this machine (see skill_experience). Use limit and offset to walk the full listing in pages. Results are cacheable (5-minute TTL) since the inventory changes rarely.",
+      inputSchema: SkillsListInputSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true }
+    },
+    async (rawArgs) => {
+      const args2 = SkillsListInputSchema.parse(rawArgs);
+      const hasQuery = args2.query !== void 0 && args2.query.length > 0;
+      const detail = args2.detail ?? (hasQuery ? "summary" : "names");
+      const includeDisabled = args2.includeDisabled === true;
+      let skills = [...index.list()];
+      if (!includeDisabled) {
+        skills = skills.filter((s) => !s.disabled);
+      }
+      if (args2.root !== void 0) {
+        skills = skills.filter((s) => s.root === args2.root);
+      }
+      let evidenceRanked = false;
+      if (hasQuery) {
+        const q = args2.query.toLowerCase();
+        const evidence = loadEvidence();
+        const scored = skills.map((s) => ({ s, r: relevance(s, args2.query), e: evidence.get(s.name) ?? 0 })).filter(({ s }) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)).sort((a, b) => b.r + b.e * EVIDENCE_WEIGHT - (a.r + a.e * EVIDENCE_WEIGHT));
+        skills = scored.map(({ s }) => s);
+        evidenceRanked = scored.some(({ e }) => e !== 0);
+      } else {
+        skills.sort((a, b) => a.name.localeCompare(b.name));
+      }
+      const total = skills.length;
+      if (detail === "names") {
+        const offset2 = args2.offset ?? 0;
+        const page2 = args2.limit !== void 0 ? skills.slice(offset2, offset2 + args2.limit) : skills.slice(offset2);
+        return jsonResult({
+          skills: groupNames(page2),
+          total,
+          returned: page2.length,
+          truncated: offset2 + page2.length < total,
+          detail,
+          hint: "Names only. Pass a query for descriptions of matching skills, or detail:'full' for everything. Then call activate_skill to load one.",
+          // Present only when local outcome evidence contributed to this
+          // ordering — omitted otherwise, so no-evidence responses are
+          // byte-identical to the pre-evidence behaviour.
+          ...evidenceRanked ? { evidenceRanked: true } : {}
+        });
+      }
+      const limit = args2.limit ?? DEFAULT_DETAIL_LIMIT;
+      const offset = args2.offset ?? 0;
+      const page = skills.slice(offset, offset + limit);
+      const truncated = offset + page.length < total;
+      const descriptionChars = detail === "summary" ? SUMMARY_DESCRIPTION_CHARS : void 0;
+      const rootsByName = /* @__PURE__ */ new Map();
+      for (const s of skills) {
+        const roots2 = rootsByName.get(s.name);
+        if (roots2) roots2.push(s.root);
+        else rootsByName.set(s.name, [s.root]);
+      }
+      return jsonResult({
+        skills: page.map((s) => {
+          const summary = summarise2(s, descriptionChars);
+          const roots2 = rootsByName.get(s.name);
+          return roots2 && roots2.length > 1 ? { ...summary, duplicateRoots: roots2 } : summary;
+        }),
+        total,
+        returned: page.length,
+        truncated,
+        detail,
+        ...truncated ? {
+          hint: `Showing ${offset + 1}-${offset + page.length} of ${total}. Refine the query, raise 'limit', or advance 'offset'.`
+        } : {},
+        ...evidenceRanked ? { evidenceRanked: true } : {}
+      });
+    }
+  );
+}
+
+// src/tools/activate-skill.ts
+var import_node_fs6 = require("node:fs");
+
 // src/provenance.ts
 var import_node_os3 = require("node:os");
-var import_node_path3 = require("node:path");
-var import_node_fs3 = require("node:fs");
-var import_node_crypto2 = require("node:crypto");
+var import_node_path5 = require("node:path");
 var import_node_fs4 = require("node:fs");
+var import_node_crypto2 = require("node:crypto");
+var import_node_fs5 = require("node:fs");
 function defaultLockfilePath() {
-  return (0, import_node_path3.join)((0, import_node_os3.homedir)(), ".agents", ".skill-lock.json");
+  return (0, import_node_path5.join)((0, import_node_os3.homedir)(), ".agents", ".skill-lock.json");
 }
 function readLockfile(lockfilePath = defaultLockfilePath()) {
-  if (!(0, import_node_fs3.existsSync)(lockfilePath)) return void 0;
+  if (!(0, import_node_fs4.existsSync)(lockfilePath)) return void 0;
   let contents;
   try {
-    contents = (0, import_node_fs3.readFileSync)(lockfilePath, "utf8");
+    contents = (0, import_node_fs4.readFileSync)(lockfilePath, "utf8");
   } catch {
     return void 0;
   }
@@ -37395,17 +37571,17 @@ function computeFolderHash(skillDir) {
   function walk(dir, prefix) {
     let entries;
     try {
-      entries = (0, import_node_fs4.readdirSync)(dir).sort();
+      entries = (0, import_node_fs5.readdirSync)(dir).sort();
     } catch {
       return;
     }
     for (const entry of entries) {
       if (NOISE.has(entry)) continue;
       if (entry.endsWith(".pyc") || entry.endsWith(".log")) continue;
-      const full = (0, import_node_path3.join)(dir, entry);
+      const full = (0, import_node_path5.join)(dir, entry);
       let st;
       try {
-        st = (0, import_node_fs4.statSync)(full);
+        st = (0, import_node_fs5.statSync)(full);
       } catch {
         continue;
       }
@@ -37414,7 +37590,7 @@ function computeFolderHash(skillDir) {
         walk(full, rel);
       } else if (st.isFile()) {
         try {
-          const data = (0, import_node_fs3.readFileSync)(full);
+          const data = (0, import_node_fs4.readFileSync)(full);
           const h = (0, import_node_crypto2.createHash)("sha1").update(data).digest("hex");
           hashes.push(`${rel}\0${h}`);
         } catch {
@@ -37475,7 +37651,7 @@ function registerActivateSkillTool(server, index) {
       const { skill, ambiguous } = resolved;
       let body;
       try {
-        body = (0, import_node_fs5.readFileSync)(skill.skillMdPath, "utf8");
+        body = (0, import_node_fs6.readFileSync)(skill.skillMdPath, "utf8");
       } catch {
         body = skill.parsed.body;
       }
@@ -37527,8 +37703,8 @@ ${body}` }
 }
 
 // src/resources/skill-resource.ts
-var import_node_fs6 = require("node:fs");
-var import_node_path4 = require("node:path");
+var import_node_fs7 = require("node:fs");
+var import_node_path6 = require("node:path");
 
 // src/mime.ts
 var MIME_TYPES = Object.freeze({
@@ -37594,25 +37770,25 @@ function registerSkillResource(server, index) {
       throw new Error(`No resource at skill://${skillName}/${pathStr ?? ""}`);
     }
     const { skill, absPath } = resolved;
-    if (!(0, import_node_fs6.existsSync)(absPath)) {
+    if (!(0, import_node_fs7.existsSync)(absPath)) {
       throw new Error(`File not found: ${absPath}`);
     }
     let realAbs;
     try {
-      realAbs = (0, import_node_fs6.realpathSync)(absPath);
+      realAbs = (0, import_node_fs7.realpathSync)(absPath);
     } catch {
       throw new Error(`Cannot resolve path: ${absPath}`);
     }
-    const realSkill = (0, import_node_fs6.realpathSync)(skill.canonicalPath);
-    const rel = (0, import_node_path4.relative)(realSkill, realAbs);
-    if (rel.startsWith(`..${import_node_path4.sep}`) || rel === "..") {
+    const realSkill = (0, import_node_fs7.realpathSync)(skill.canonicalPath);
+    const rel = (0, import_node_path6.relative)(realSkill, realAbs);
+    if (rel.startsWith(`..${import_node_path6.sep}`) || rel === "..") {
       throw new Error("Path escapes the skill directory");
     }
-    const stat = (0, import_node_fs6.statSync)(absPath);
+    const stat = (0, import_node_fs7.statSync)(absPath);
     if (!stat.isFile()) {
       throw new Error(`Not a file: ${absPath}`);
     }
-    const contents = (0, import_node_fs6.readFileSync)(absPath);
+    const contents = (0, import_node_fs7.readFileSync)(absPath);
     const mime = mimeTypeFor(absPath);
     if (mime.startsWith("text/") || mime === "application/json" || mime === "image/svg+xml") {
       return {
@@ -37971,115 +38147,6 @@ function registerProvenanceResources(server, index) {
   }
 }
 
-// src/experience/query.ts
-var import_node_fs7 = require("node:fs");
-var import_node_path5 = require("node:path");
-var MAX_LINES_SCANNED = 2e5;
-function filesInWindow(eventsDir, sinceDays) {
-  let names;
-  try {
-    names = (0, import_node_fs7.readdirSync)(eventsDir).filter((n) => n.endsWith(".jsonl")).sort();
-  } catch {
-    return [];
-  }
-  const cutoff = new Date(Date.now() - sinceDays * 864e5).toISOString().slice(0, 10);
-  return names.filter((n) => n.slice(0, 10) >= cutoff).map((n) => (0, import_node_path5.join)(eventsDir, n));
-}
-function readEvents(eventsDir, query = {}) {
-  const out = [];
-  let scanned = 0;
-  for (const file2 of filesInWindow(eventsDir, query.sinceDays ?? 30)) {
-    let contents;
-    try {
-      contents = (0, import_node_fs7.readFileSync)(file2, "utf8");
-    } catch {
-      continue;
-    }
-    for (const line of contents.split("\n")) {
-      if (line.length === 0) continue;
-      if (++scanned > MAX_LINES_SCANNED) return out;
-      let candidate;
-      try {
-        candidate = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      const parsed = ExperienceEventSchema.safeParse(candidate);
-      if (!parsed.success) continue;
-      const event = parsed.data;
-      if (query.skill !== void 0 && event.skill.name !== query.skill) continue;
-      if (query.runId !== void 0 && event.runId !== query.runId) continue;
-      out.push(event);
-    }
-  }
-  return out;
-}
-function successWeight(event) {
-  if (event.outcome === "success") return 1;
-  if (event.outcome === "partial") return 0.5;
-  return 0;
-}
-function summarise2(events) {
-  const activations = events.filter((e) => e.type === "activated").length;
-  const outcomeEvents = events.filter((e) => e.type === "outcome");
-  const successes = outcomeEvents.reduce((sum, e) => sum + successWeight(e), 0);
-  const byErrorClass = {};
-  for (const event of outcomeEvents) {
-    if (event.errorClass === "none") continue;
-    byErrorClass[event.errorClass] = (byErrorClass[event.errorClass] ?? 0) + 1;
-  }
-  const versions = /* @__PURE__ */ new Map();
-  for (const event of events) {
-    const bucket = versions.get(event.skill.contentHash) ?? { activations: 0, outcomes: 0, successes: 0 };
-    if (event.type === "activated") bucket.activations += 1;
-    else {
-      bucket.outcomes += 1;
-      bucket.successes += successWeight(event);
-    }
-    versions.set(event.skill.contentHash, bucket);
-  }
-  const timestamps = events.map((e) => e.ts).sort();
-  return {
-    activations,
-    outcomes: outcomeEvents.length,
-    closureRate: activations === 0 ? 0 : outcomeEvents.length / activations,
-    successes,
-    passRate: outcomeEvents.length === 0 ? null : successes / outcomeEvents.length,
-    byErrorClass,
-    byVersion: [...versions.entries()].map(([contentHash, v]) => ({
-      contentHash,
-      activations: v.activations,
-      outcomes: v.outcomes,
-      successes: v.successes,
-      passRate: v.outcomes === 0 ? null : v.successes / v.outcomes
-    })).sort((a, b) => b.activations + b.outcomes - (a.activations + a.outcomes)),
-    firstSeen: timestamps[0],
-    lastSeen: timestamps[timestamps.length - 1]
-  };
-}
-function observations(skill, stats) {
-  const out = [];
-  if (stats.activations === 0 && stats.outcomes === 0) {
-    return [`No recorded activity for '${skill}'.`];
-  }
-  out.push(
-    `'${skill}': ${stats.activations} activation(s), ${stats.outcomes} reported outcome(s)${stats.outcomes > 0 ? `, ${stats.successes} counted as success` : ""}.`
-  );
-  for (const [errorClass, count] of Object.entries(stats.byErrorClass).sort((a, b) => b[1] - a[1])) {
-    out.push(`Failure mode '${errorClass}': ${count} of ${stats.outcomes} reported outcome(s).`);
-  }
-  const withOutcomes = stats.byVersion.filter((v) => v.outcomes > 0);
-  if (withOutcomes.length >= 2) {
-    const parts = withOutcomes.map(
-      (v) => `${v.contentHash.slice(0, 8)}: ${v.successes}/${v.outcomes}`
-    );
-    out.push(
-      `Versions differ (${parts.join(", ")}). Differs from \u2014 not better than; a content hash records change, not improvement. Confirm with an eval run.`
-    );
-  }
-  return out;
-}
-
 // src/tools/experience.ts
 var MAX_INLINE_EVENTS = 50;
 function registerExperienceReadTools(server) {
@@ -38099,7 +38166,7 @@ function registerExperienceReadTools(server) {
       if (args2.runId !== void 0) query.runId = args2.runId;
       if (args2.sinceDays !== void 0) query.sinceDays = args2.sinceDays;
       const events = readEvents(recorder.eventsDir(), query);
-      const stats = summarise2(events);
+      const stats = summarise(events);
       return jsonResult({
         skill: args2.name ?? "(all skills)",
         window: { sinceDays: args2.sinceDays ?? 30, events: events.length },
@@ -38165,7 +38232,7 @@ function registerExperienceRecordTool(server, index) {
 
 // src/server.ts
 var SERVER_NAME = "agent-skills-mcp";
-var SERVER_VERSION = "0.1.0";
+var SERVER_VERSION = "0.2.0";
 function buildSkillsServer(options = {}) {
   const roots2 = options.roots ?? defaultRoots(options.projectDir !== void 0 ? { projectDir: options.projectDir } : {});
   const index = new SkillIndex(roots2);

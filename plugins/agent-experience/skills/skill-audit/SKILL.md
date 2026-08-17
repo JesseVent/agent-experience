@@ -5,9 +5,9 @@ description: Audit an installed Agent Skills inventory against real session hist
 
 # Skill inventory audit
 
-Most installed skills never run. On the inventory this was built against, 277
-skills produced 14 invocations across 139 sessions — and 8 of those were a
-mandatory trigger, leaving 6 discretionary uses. That is a **discovery**
+Most installed skills never run. On the inventory this was built against, 282
+skills produced 21 invocations across 250 sessions — and 9 of those were a
+mandatory trigger, leaving 12 discretionary uses. That is a **discovery**
 failure, not a quality failure, and it is diagnosable from session transcripts
 that already exist.
 
@@ -82,10 +82,16 @@ destroys work.
 Group findings into three buckets and present them separately:
 
 - **Delete** — dormant, duplicated, or superseded. Say how many and name them;
-  do not delete anything without explicit confirmation.
+  do not delete anything without explicit confirmation. When the user confirms,
+  prefer archiving over deleting: `node "${CLAUDE_PLUGIN_ROOT}/scripts/maintain.cjs"`
+  prints a plan (dry-run by default); `--apply` moves byte-identical duplicate
+  copies to `~/.agents/.skill-archive/` and writes a receipt. `--apply
+  --include-dormant` also archives the dormant and resurface-rejected tiers.
+  Everything archived is restorable by moving the directory back.
 - **Rewrite** — would be useful but cannot be found. This is usually the
   largest and most valuable bucket. Propose a concrete replacement description
-  with real trigger phrases drawn from the matched terms.
+  with real trigger phrases drawn from the matched terms. The `skill-rewrite`
+  skill automates this end to end (backups + receipt).
 - **Keep** — invoked, or plausibly needed but not yet triggered.
 
 State the count in each bucket up front. A recommendation to prune 200 skills

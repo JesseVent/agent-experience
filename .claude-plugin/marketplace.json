@@ -8,8 +8,8 @@
     {
       "name": "agent-experience",
       "source": "./plugins/agent-experience",
-      "description": "Serve your Agent Skills through MCP with progressive disclosure — discovery, activation, and bundled resources on demand — instead of loading the whole catalogue into every prompt. Includes an inventory audit and provenance/update tools.",
-      "version": "0.1.1",
+      "description": "Serve your Agent Skills through MCP with progressive disclosure — discovery, activation, and bundled resources on demand — instead of loading the whole catalogue into every prompt. Discovery is ranked by your recorded outcomes; includes an inventory audit, archive-not-delete maintenance, and provenance/update tools.",
+      "version": "0.2.0",
       "author": {
         "name": "JesseVent"
       },
@@ -22,7 +22,8 @@
       ],
       "license": "MIT",
       "skills": [
-        "./skills/skill-audit"
+        "./skills/skill-audit",
+        "./skills/skill-rewrite"
       ]
     }
   ]

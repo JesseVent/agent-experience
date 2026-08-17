@@ -15,7 +15,7 @@ across commits.
 
 ```bash
 bun install          # once; dev-only deps, the plugin itself stays dependency-free
-bun run eval         # full fixture suite (~15s): 43 checks across 8 suites
+bun run eval         # full fixture suite (~20s): 74 checks across 11 suites
 bun run eval:real    # read-only checks against your actual inventory
 ```
 
@@ -98,17 +98,19 @@ graphify — ~3.7M full-load tokens combined) topping the dormant shortlist.
 | `size-ordering` | S1–S4 | names < summary < full for the same query; ≤ 12 tokens/skill browsing; the discovery journey (names → query → activate) ≤ 25% of a flat full listing; journey needs no reference reads |
 | `pagination` | P1–P6 | Explicit limits, default 50-item summary page, `truncated === total > limit`, hints exactly when truncated, `limit > 2000` rejected, root-filter totals |
 | `query-relevance` | Q1–Q5 | Exact-name first, name-substring over description-only, case-insensitive matching, filter soundness, root isolation |
+| `evidence-ranking` | E1–E6 | Outcome-ranked discovery: success evidence lifts a skill above equal-lexical peers, failure sinks it below every unproven peer (which keep their legacy order), cold start is byte-identical to disabled recording, `evidenceRanked` appears only when evidence contributed, evidence cannot outrank lexical relevance, no per-skill tokens added |
 | `activation` | A1–A6 | Full body + preamble, bundle metadata, typed `SKILL_NOT_FOUND`, `ambiguousRoots` on duplicates, root disambiguation, references not inlined on activation |
 | `resources-security` | R1–R6 | Correct MIME types, base64 blobs for binaries, `..` traversal and absolute-path URIs rejected without leaking content, missing files error |
 | `isolation` | I1–I4 | Fixture roots replace the real inventory entirely, invalid fixtures excluded silently, disabled skills hidden until `includeDisabled`, activation events redirected by `AGENT_EXPERIENCE_DIR` |
 | `scale` | L1–L3 | 600-skill catalogue returns complete + uncapped names at ≤ 12 tokens/skill; full tier is ≥ 5× larger (why tiering matters); spawn + index + list < 30s |
 | `management-listing` | M1–M6 | Full-listing access: offset paging walks the entire catalogue exactly once, boundary/empty-page semantics, names-tier offset, negative offset rejected, `duplicateRoots` flags duplicated names, paged walk ≈ flat call |
+| `maintenance` | V1–V8 | The maintain.cjs contract, run as a real subprocess: dry-run default moves nothing, `--apply` archives the identical loser and keeps the winner, diverged duplicates stay for a human, stale/missing audit refused with exit 2, ever-invoked skills never archived, dormant tiers need `--apply --include-dormant`, receipt written with from/to paths, the archive is restorable (a moved-back dir re-detects as a duplicate) |
 | `resurfacing` | H1–H10 | The action-time loop's contract against the real suggest hook: fires on 3+ term matches, silent on short/weak prompts, max 2 suggestions, per-skill cooldown surfaces the NEXT candidate then goes silent, disable flag, never blocks on bad input, the closed chain suggest → query → activate → body loaded, transitive reference chains (guide → advanced) counted hop by hop, and usage depth — activation with unread references stays resurface-eligible, reference-only activity never counts as use |
 | `real-inventory` (`--real`) | X1–X6 | Read-only spot checks of the same invariants plus the journey ratio and a full offset-page walk against your live inventory |
 
 ## Baseline (post-truncation-fix, fixture mode)
 
-**59/59 — no known issues.**
+**74/74 — no known issues.**
 
 | Measurement | Value |
 |---|---:|
